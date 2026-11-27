@@ -116,25 +116,35 @@ jobs:
   publish-npm:
     needs: build
     runs-on: ubuntu-latest
-    # 仅配置了 NPM_TOKEN secret 时才发布 npm；未配置则跳过，
-    # 避免 tag 发布时因缺少凭证整条 workflow 标红（Release 上传在 build job 内完成，不受影响）。
-    if: startsWith(github.ref, 'refs/tags/') && secrets.NPM_TOKEN != ''
+    # 仅 tag 发布时进入；步骤级再用 env 守卫 NPM_TOKEN（secrets 不能用于 job 级 if），
+    # 未配置 NPM_TOKEN 时整个 job 以"跳过+提示"结束，不会让 tag 发布标红。
+    if: startsWith(github.ref, 'refs/tags/')
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
     steps:
+      - name: Notice (npm publish skipped)
+        if: env.NPM_TOKEN == ''
+        run: echo "::notice::NPM_TOKEN 未配置，跳过 npm 发布（Release 二进制已在 build job 上传完成）"
+
       - uses: actions/checkout@v4
+        if: env.NPM_TOKEN != ''
 
       - uses: actions/setup-node@v4
+        if: env.NPM_TOKEN != ''
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Download all platform binaries
+        if: env.NPM_TOKEN != ''
         uses: actions/download-artifact@v4
         with:
           pattern: npm-*
           path: npm-bins/
 
       - name: Place binaries into platform packages
+        if: env.NPM_TOKEN != ''
         run: |
           for dir in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
             mkdir -p npm/platforms/$dir/bin
@@ -145,6 +155,7 @@ jobs:
           cp npm-bins/npm-win32-x64/wx.exe npm/platforms/win32-x64/bin/wx.exe
 
       - name: Publish platform packages
+        if: env.NPM_TOKEN != ''
         run: |
           for dir in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64; do
             cd npm/platforms/$dir
@@ -155,6 +166,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish main package
+        if: env.NPM_TOKEN != ''
         run: |
           cd npm/wx-cli
           npm publish 2>&1 | tee /tmp/npm-out.txt || grep -q "previously published" /tmp/npm-out.txt || exit 1

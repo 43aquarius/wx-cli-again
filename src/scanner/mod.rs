@@ -36,6 +36,7 @@ pub struct ScanOptions<'a> {
     /// 内存扫描未配齐时是否自动进入 hook
     pub auto_hook: bool,
     /// 已有仍有效的密钥（避免已配齐时仍进入 hook）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // 仅 macOS 扫描路径读取
     pub known: &'a [KeyEntry],
 }
 
@@ -69,6 +70,29 @@ pub fn scan_keys_with_options(db_dir: &Path, opts: ScanOptions<'_>) -> Result<Ve
     {
         let _ = opts;
         anyhow::bail!("当前平台不支持自动密钥扫描")
+    }
+}
+
+/// 查找本机微信进程 PID（跨平台分发，供 doctor 等非扫描场景复用）。
+///
+/// macOS 用 `pgrep -x WeChat`；Linux 扫 `/proc/*/comm`（进程名 wechat/weixin）；
+/// Windows 用 Toolhelp32 快照找 Weixin.exe。
+pub fn find_wechat_pid() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::find_wechat_pid().map(|p| p as u32)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::find_wechat_pid()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::find_wechat_pid()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        None
     }
 }
 
@@ -290,6 +314,7 @@ pub fn decode_key_hex_pub(value: &str) -> Option<[u8; 32]> {
 }
 
 /// 把 16 字节 salt 的 hex 解码为原始字节。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // 仅 macOS 扫描器使用
 pub(crate) fn decode_salt_hex(value: &str) -> Option<[u8; 16]> {
     if value.len() != 32 {
         return None;
@@ -381,6 +406,7 @@ pub(crate) fn scan_key_patterns(buf: &[u8], results: &mut Vec<(String, String)>)
 ///
 /// 微信 4.x 每个 DB 使用独立 AES-256 key；密钥材料常以「key || salt」或
 /// 「salt || key」形式出现在堆上（不一定是 `x'<hex>'` 字符串）。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // 仅 macOS 扫描器使用
 pub(crate) fn collect_salt_adjacent_keys(
     buf: &[u8],
     salts: &[[u8; 16]],
@@ -419,12 +445,14 @@ pub(crate) fn collect_salt_adjacent_keys(
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // 仅 macOS 扫描器使用
 fn find_slice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // 仅 macOS 扫描器使用
 fn push_raw_key(
     key: &[u8],
     out_keys: &mut Vec<String>,

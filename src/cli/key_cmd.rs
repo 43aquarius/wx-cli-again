@@ -30,7 +30,12 @@ pub fn cmd_key_list(json: bool, show_secrets: bool) -> Result<()> {
             if enc.is_empty() {
                 continue;
             }
-            let preview = format!("{}…", &enc[..enc.len().min(12)]);
+            // preview 截断必须按字符边界切：手工编辑过的 keys 文件里 enc_key
+            // 可能含多字节 UTF-8，固定字节切片会 panic（byte index not a char boundary）
+            let preview = format!(
+                "{}…",
+                enc.chars().take(12).collect::<String>()
+            );
             known.push(KeyEntry {
                 db_name: k.replace('\\', "/"),
                 enc_key: enc.clone(),

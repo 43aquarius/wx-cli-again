@@ -36,12 +36,38 @@ description: "wx-cli — 从本地微信数据库查询聊天记录、联系人�
 
 ## 安装
 
-源码仓库：[botiverse/wx-cli](https://github.com/botiverse/wx-cli)（当前 **private**）。
+源码仓库：[43aquarius/wx-cli-again](https://github.com/43aquarius/wx-cli-again)（公开）。
 
-### 推荐：源码构建（需仓库读权限 + SSH）
+### 推荐：一键脚本 / Release 下载
 
 ```bash
-git clone git@github.com:botiverse/wx-cli.git && cd wx-cli
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/43aquaurus/wx-cli-again/main/install.sh | bash
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/43aquarius/wx-cli-again/main/install.ps1 | iex
+```
+
+或从 [Releases](https://github.com/43aquaurus/wx-cli-again/releases) 手动下载对应平台二进制：
+
+| 平台 | 文件 |
+|------|------|
+| macOS Apple Silicon | `wx-macos-arm64` |
+| macOS Intel | `wx-macos-x86_64` |
+| Linux x86_64 | `wx-linux-x86_64` |
+| Linux arm64 | `wx-linux-arm64` |
+| Windows x86_64 | `wx-windows-x86_64.exe` |
+
+```bash
+chmod +x wx-macos-arm64 && mkdir -p ~/.local/bin && mv wx-macos-arm64 ~/.local/bin/wx
+```
+
+### 源码构建
+
+```bash
+git clone https://github.com/43aquarius/wx-cli-again.git && cd wx-cli-again
 cargo build --release
 mkdir -p ~/.local/bin && cp target/release/wx ~/.local/bin/wx
 wx --version
@@ -50,14 +76,13 @@ wx --version
 升级已有安装：
 
 ```bash
-cd /path/to/wx-cli && git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx
+cd /path/to/wx-cli-again && git pull && cargo build --release && cp target/release/wx ~/.local/bin/wx
 ```
 
 ### 其他
 
-- 有 `gh` 权限时：`gh release download -R botiverse/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx`
-- **不要**依赖公开 npm `@jackwener/wx-cli`（registry 上可能是旧版本）
-- 匿名 curl `install.sh` 在 private 仓库下会 404
+- 有 `gh` 时：`gh release download -R 43aquarius/wx-cli-again -p 'wx-macos-arm64' -O ~/.local/bin/wx`
+- npm 旧包 `@jackwener/wx-cli` 与本仓库无关联，**不要**当作当前安装路径
 
 ---
 
@@ -248,7 +273,7 @@ wx biz-articles -n 200
 # 限定公众号（名称模糊匹配 display name / username）
 wx biz-articles --account "返朴"
 
-# 时间范围（YYYY-MM-DD，发布时间，非接收时间）
+# 时间范围（YYYY-MM-DD，按接收时间 create_time 过滤；输出中的 time/timestamp 才是发布时间）
 wx biz-articles --since 2026-05-01 --until 2026-05-10
 
 # 仅有未读消息的公众号，每号取最新 1 篇（适合"今天有什么新推送"扫描）

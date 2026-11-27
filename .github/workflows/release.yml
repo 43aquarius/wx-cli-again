@@ -116,7 +116,9 @@ jobs:
   publish-npm:
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    # 仅配置了 NPM_TOKEN secret 时才发布 npm；未配置则跳过，
+    # 避免 tag 发布时因缺少凭证整条 workflow 标红（Release 上传在 build job 内完成，不受影响）。
+    if: startsWith(github.ref, 'refs/tags/') && secrets.NPM_TOKEN != ''
 
     steps:
       - uses: actions/checkout@v4

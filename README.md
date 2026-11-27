@@ -19,18 +19,18 @@
 通过 [skills CLI](https://github.com/vercel-labs/skills) 一键安装到 Claude Code、Cursor、Codex 等 agent：
 
 ```bash
-npx skills add botiverse/wx-cli
+npx skills add 43aquarius/wx-cli-again
 ```
 
 或全局安装：
 
 ```bash
-npx skills add botiverse/wx-cli -g
+npx skills add 43aquarius/wx-cli-again -g
 ```
 
 安装后 agent 会自动读取 `SKILL.md`，了解如何安装和调用 wx-cli。
 
-源码与发布仓库：[botiverse/wx-cli](https://github.com/botiverse/wx-cli)。
+源码与发布仓库：[43aquarius/wx-cli-again](https://github.com/43aquarius/wx-cli-again)。
 
 ---
 
@@ -43,28 +43,68 @@ npx skills add botiverse/wx-cli -g
 
 ---
 
+## v0.7.0 变更
+
+- 修复：`wx init --force` / `wx key extract` 现在尊重 `config.json` 中的自定义 `keys_file`（此前固定写入 `all_keys.json`，自定义配置下密钥永不生效）
+- 修复：daemon 冷启动竞态 —— 启动等待上限 15s → 120s 并给出预热提示；新增单实例锁，冷缓存解密期间重复调用不再拉起第二个 daemon
+- 修复：`wx search --type appmsg` / `wx biz-articles` 大库内存峰值 —— 由全表 BLOB 物化改为流式逐行处理
+- 修复：`wx unread` 输出的 `total` 恢复为真实未读总数（此前是"本次返回条数"）
+- 修复：`wx doctor` 的 WeChat 进程 / daemon 检测改为跨平台实现（Linux / Windows 上不再恒报"未运行"）
+- 修复：`wx media voice --chat` 的会话过滤（旧实现字符串绑整型列恒不命中）、`wx watch` 对偶发错误的韧性、WAL 大库高页码静默丢页等
+- 文档：安装说明全面更新（本仓库已公开，一键脚本 / Release 下载为推荐路径）
+
+---
+
 ## 安装
 
-> **当前仓库 [botiverse/wx-cli](https://github.com/botiverse/wx-cli) 为 private。**  
-> 匿名 `curl` / 公开 npm 旧包（`@jackwener/wx-cli@0.3.0`）**拿不到**本仓库最新二进制。  
-> 有仓库读权限时，请用下面的 **源码构建**（推荐）。
+> 仓库 [43aquarius/wx-cli-again](https://github.com/43aquarius/wx-cli-again) 已公开，Release 二进制与一键脚本均可匿名访问。
 
-### 从源码构建（推荐）
+### 一键安装（推荐）
+
+**macOS / Linux**
 
 ```bash
-git clone git@github.com:botiverse/wx-cli.git && cd wx-cli
+curl -fsSL https://raw.githubusercontent.com/43aquarius/wx-cli-again/main/install.sh | bash
+```
+
+**Windows（PowerShell）**
+
+```powershell
+irm https://raw.githubusercontent.com/43aquarius/wx-cli-again/main/install.ps1 | iex
+```
+
+### 从 Release 手动下载
+
+从 [Releases](https://github.com/43aquarius/wx-cli-again/releases) 下载：
+
+| 平台 | 文件 |
+|------|------|
+| macOS Apple Silicon | `wx-macos-arm64` |
+| macOS Intel | `wx-macos-x86_64` |
+| Linux x86_64 | `wx-linux-x86_64` |
+| Linux arm64 | `wx-linux-arm64` |
+| Windows x86_64 | `wx-windows-x86_64.exe` |
+
+```bash
+chmod +x wx-macos-arm64 && mkdir -p ~/.local/bin && mv wx-macos-arm64 ~/.local/bin/wx
+```
+
+### 从源码构建
+
+```bash
+git clone https://github.com/43aquarius/wx-cli-again.git && cd wx-cli-again
 cargo build --release
 # 安装到用户 PATH（覆盖旧版）
 mkdir -p ~/.local/bin
 cp target/release/wx ~/.local/bin/wx
-wx --version   # 应显示当前 Cargo.toml 版本，如 0.6.3
+wx --version   # 应显示当前 Cargo.toml 版本，如 0.7.0
 ```
 
 Windows：
 
 ```powershell
-git clone git@github.com:botiverse/wx-cli.git
-cd wx-cli
+git clone https://github.com/43aquarius/wx-cli-again.git
+cd wx-cli-again
 cargo build --release
 # 将 target\release\wx.exe 放到 PATH 目录
 ```
@@ -78,41 +118,16 @@ cp target/release/wx ~/.local/bin/wx
 ```
 
 <details>
-<summary>其他方式（需仓库权限 / 发布配置）</summary>
+<summary>其他方式（gh CLI / npm）</summary>
 
-**GitHub Release 预编译包**（仓库 private 时仅协作者可见）
-
-从 [Releases](https://github.com/botiverse/wx-cli/releases) 下载：
-
-| 平台 | 文件 |
-|------|------|
-| macOS Apple Silicon | `wx-macos-arm64` |
-| macOS Intel | `wx-macos-x86_64` |
-| Linux x86_64 | `wx-linux-x86_64` |
-| Linux arm64 | `wx-linux-arm64` |
-| Windows x86_64 | `wx-windows-x86_64.exe` |
+**gh CLI**
 
 ```bash
-chmod +x wx-macos-arm64 && mv wx-macos-arm64 ~/.local/bin/wx
-```
-
-**一键脚本**（raw 链接在 private 仓库下对匿名用户 404；有权限时可用 `gh` 下载 release asset）
-
-```bash
-# 需已登录 gh 且对 botiverse/wx-cli 有读权限
-gh release download -R botiverse/wx-cli -p 'wx-macos-arm64' -O ~/.local/bin/wx
+gh release download -R 43aquarius/wx-cli-again -p 'wx-macos-arm64' -O ~/.local/bin/wx
 chmod +x ~/.local/bin/wx
 ```
 
-`install.sh` / `install.ps1` 仍维护在仓库内，仓库公开或 raw 可访问后可再启用：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/botiverse/wx-cli/main/install.sh | bash
-```
-
-**npm**
-
-历史包名 `@jackwener/wx-cli` 仍存在于 npm，但公开 registry 上的版本可能严重滞后，**不要**当作当前主安装路径。
+**npm**：历史包名 `@jackwener/wx-cli` 与本仓库发布链路已无关联，registry 上的版本严重滞后，**不要**当作当前安装路径。
 
 </details>
 
@@ -281,6 +296,8 @@ wx biz-articles --since 2026-05-01 --until 2026-05-10
 wx biz-articles --unread                          # 仅有未读的公众号，每号取最新 1 篇
 wx biz-articles --json | jq '.[].url'             # 下游消费 URL
 ```
+
+`--since` / `--until` 按**接收时间**（`create_time`）过滤；每条返回的 `time` / `timestamp` 才是文章**发布时间**，另有 `recv_time` / `recv_time_str` 可区分两者。
 
 每条返回：`account` / `account_username` / `title` / `url` / `digest` / `cover_url` / `time` / `timestamp` / `recv_time_str`。多图文推送会展开成多行。
 

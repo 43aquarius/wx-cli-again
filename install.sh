@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="botiverse/wx-cli"
+REPO="43aquarius/wx-cli-again"
 BIN_NAME="wx"
 INSTALL_DIR="/usr/local/bin"
 

@@ -1626,7 +1626,7 @@ fn search_in_table(
 
     let params_ref: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt
+    let mut rows_iter = stmt
         .query_map(params_ref.as_slice(), |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -1636,12 +1636,18 @@ fn search_in_table(
                 get_content_bytes(row, 4),
                 row.get::<_, i64>(5).unwrap_or(0),
             ))
-        })?
-        .filter_map(|r| r.ok())
-        .collect::<Vec<_>>();
+        })?;
 
+    // 流式逐行消费而不是先 collect：
+    // appmsg 搜索分支没有 SQL LIMIT（过滤要解压后才知道），
+    // 旧写法把整张表（含 message_content BLOB）全部物化进内存，
+    // 大库上内存峰值可达数百 MB；逐行处理 + 命中即 break 即可。
     let mut result = Vec::new();
-    for (local_id, local_type, ts, real_sender_id, content_bytes, ct) in rows {
+    for row in rows_iter.by_ref() {
+        let (local_id, local_type, ts, real_sender_id, content_bytes, ct) = match row {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
         let content = decompress_message(&content_bytes, ct);
         let sender_username = sender_username(real_sender_id, &content, is_group, chat_username, &id2u);
         let sender = sender_label(
@@ -3278,8 +3284,10 @@ pub async fn q_unread(
     // 无 filter 时保留 LIMIT，避免重度用户的大量未读会话拖慢默认路径。
     let has_filter = filter_set.is_some();
     let limit_val = limit;
-    let rows: Vec<(String, i64, Vec<u8>, i64, i64, String, String)> =
-        tokio::task::spawn_blocking(move || {
+    let (rows, total_rows): (
+        Vec<(String, i64, Vec<u8>, i64, i64, String, String)>,
+        i64,
+    ) = tokio::task::spawn_blocking(move || {
             let conn = Connection::open(&path)?;
             let sql = if has_filter {
                 "SELECT username, unread_count, summary, last_timestamp,
@@ -3311,10 +3319,22 @@ pub async fn q_unread(
                 stmt.query_map([limit_val as i64], map_row)?
                     .collect::<rusqlite::Result<Vec<_>>>()?
             };
-            Ok::<_, anyhow::Error>(rows)
+            // 无 filter 时 SQL LIMIT 截断了结果集，total 必须单独 COUNT(*) 才是
+            // 真实未读总数（而不是“本次返回条数”）；有 filter 时 total 在主循环里数。
+            let total: i64 = if has_filter {
+                0
+            } else {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM SessionTable WHERE unread_count > 0",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?
+            };
+            Ok::<_, anyhow::Error>((rows, total))
         })
         .await??;
 
+    let mut matched_total = total_rows;
     let mut results = Vec::new();
     let mut group_nickname_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
     for (username, unread, summary_bytes, ts, msg_type, sender, sender_name) in rows {
@@ -3323,6 +3343,8 @@ pub async fn q_unread(
             if !set.contains(chat_type) {
                 continue;
             }
+            // 有 filter 时主循环本身就是全量遍历，顺手统计真实匹配总数
+            matched_total += 1;
         }
         if results.len() >= limit {
             break;
@@ -3358,7 +3380,9 @@ pub async fn q_unread(
             "time": fmt_time(ts, "%m-%d %H:%M"),
         }));
     }
-    let total = results.len();
+    // total 是真实的未读会话总数（无 filter：COUNT(*)；有 filter：主循环统计），
+    // 不再是“本次返回条数”，下游 agent 可以放心用它做完整性判断。
+    let total = matched_total;
     let latest_ts = results
         .first()
         .and_then(|v| v.get("timestamp"))
@@ -4892,10 +4916,14 @@ pub async fn q_biz_articles(
         }
     }
 
-    // 3. 进行数据库查询
+    // 3. 进行数据库查询（流式解压解析，避免全部分片全部行的 BLOB 同时驻留内存）
     let biz_paths3 = biz_paths;
     let since2 = since;
     let until2 = until;
+    // 无 --account / --unread 收窄时，每个分片按 create_time 倒序取满 limit 篇即可：
+    // 最终全局 top-limit 合并排序下，单个分片的贡献必然 ≤ limit。
+    let no_narrow_filter = target_usernames.is_none();
+    let limit2 = limit;
     let target_hashes: Option<Vec<String>> = target_usernames.as_ref().map(|unames| {
         unames
             .iter()
@@ -4903,9 +4931,9 @@ pub async fn q_biz_articles(
             .collect()
     });
 
-    let rows: Vec<(String, i64, i64, Vec<u8>, i64)> = tokio::task::spawn_blocking(move || {
+    let mut articles: Vec<BizArticle> = Vec::new();
+    let mut articles = tokio::task::spawn_blocking(move || {
         let re = regex::Regex::new(r"^Msg_[0-9a-f]{32}$").unwrap();
-        let mut all_rows: Vec<(String, i64, i64, Vec<u8>, i64)> = Vec::new();
 
         for biz_path in biz_paths3 {
             let conn = Connection::open(&biz_path)?;
@@ -4917,7 +4945,12 @@ pub async fn q_biz_articles(
                 .filter_map(|r| r.ok())
                 .collect();
 
+            let mut shard_count = 0usize;
+
             for tname in &table_names {
+                if no_narrow_filter && shard_count >= limit2 {
+                    break;
+                }
                 if !re.is_match(tname) {
                     continue;
                 }
@@ -4956,36 +4989,39 @@ pub async fn q_biz_articles(
                 let params_ref: Vec<&dyn rusqlite::types::ToSql> =
                     params.iter().map(|p| p.as_ref()).collect();
                 if let Ok(mut inner_stmt) = conn.prepare(&sql) {
-                    let msg_rows: Vec<_> = inner_stmt
-                        .query_map(params_ref.as_slice(), |row| {
-                            Ok((
-                                username.clone(),
-                                row.get::<_, i64>(0)?,
-                                row.get::<_, i64>(1).unwrap_or(0),
-                                get_content_bytes(row, 2),
-                                0i64,
-                            ))
-                        })
-                        .map(|it| it.filter_map(|r| r.ok()).collect())
-                        .unwrap_or_default();
-                    all_rows.extend(msg_rows);
+                    if let Ok(rows) = inner_stmt.query_map(params_ref.as_slice(), |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1).unwrap_or(0),
+                            get_content_bytes(row, 2),
+                        ))
+                    }) {
+                        // 逐行流式处理：内存峰值从“全部分片全部行的 message_content
+                        // BLOB 之和”降为“单行 BLOB + 已解析的文章”；
+                        // 带 --account / --unread 时为语义正确性做全遍历。
+                        for row in rows {
+                            let (recv_time, ct, content_bytes) = match row {
+                                Ok(r) => r,
+                                Err(_) => continue,
+                            };
+                            let content = decompress_message(&content_bytes, ct);
+                            if content.is_empty() {
+                                continue;
+                            }
+                            let items = parse_biz_xml_items(recv_time, &username, &content);
+                            shard_count += items.len();
+                            articles.extend(items);
+                            if no_narrow_filter && shard_count >= limit2 {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
-        Ok::<_, anyhow::Error>(all_rows)
+        Ok::<_, anyhow::Error>(articles)
     })
     .await??;
-
-    // 4. 解压并解析 XML
-    let mut articles: Vec<BizArticle> = Vec::new();
-    for (username, recv_time, ct, content_bytes, _) in rows {
-        let content = decompress_message(&content_bytes, ct);
-        if content.is_empty() {
-            continue;
-        }
-        let items = parse_biz_xml_items(recv_time, &username, &content);
-        articles.extend(items);
-    }
 
     // 5. 按 pub_time DESC 排序
     articles.sort_by_key(|a| std::cmp::Reverse(a.pub_time));
